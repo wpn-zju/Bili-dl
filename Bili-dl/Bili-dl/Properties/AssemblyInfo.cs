@@ -50,5 +50,5 @@ using System.Windows;
 // 方法是按如下所示使用“*”: :
 // [assembly: AssemblyVersion("1.0.*")]
 [assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion("0.9.5.0")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("BiliDlTests")]

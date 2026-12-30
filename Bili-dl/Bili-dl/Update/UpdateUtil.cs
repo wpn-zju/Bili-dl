@@ -93,7 +93,7 @@ namespace Bili_dl
         {
             description = null;
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-            HttpWebRequest request = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/xuan525/Bili-dl/releases/latest");
+            HttpWebRequest request = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/wpn-zju/Bili-dl/releases/latest");
             request.Accept = "application/vnd.github.v3+json";
             request.UserAgent = "Bili-dl";
             try

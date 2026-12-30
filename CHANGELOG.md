@@ -1,6 +1,6 @@
 # Bili-dl 更新日志 / Changelog
 
-## 未发布 / Unreleased
+## v0.9.5 · 2026-12-29
 
 相对 v0.9.4-alpha（`d692acd`）的下载器改动。详见[技术变更说明](docs/technical-changes.md)。
 
@@ -12,6 +12,7 @@
 
 ### 修复与改进
 
+- 版本检查和自动更新改为使用 [wpn-zju/Bili-dl](https://github.com/wpn-zju/Bili-dl/releases) 的发布版本。
 - 更新扫码登录、账号信息、搜索、投稿、收藏夹和番剧接口。修复 BV 前缀丢失及较大视频、分集和用户 ID 被截断的问题。
 - 根据播放接口实际返回的轨道显示画质。某集没有指定画质时显示错误，后续任务继续执行。
 - 断点续传会校验 HTTP 分段范围和长度。网络错误时尝试备用地址，重试次数有限。失败任务可在队列中手动重试。
@@ -34,6 +35,7 @@ Changes to the downloader since v0.9.4-alpha (`d692acd`). See the [build instruc
 
 ### Fixed and improved
 
+- Version checks and automatic updates now use releases from [wpn-zju/Bili-dl](https://github.com/wpn-zju/Bili-dl/releases).
 - Updated QR login, account, search, creator, favorites and series APIs. Fixed missing BV prefixes and truncation of large video, episode and user IDs.
 - Show qualities backed by available streams. If an episode lacks the selected quality, report the error and continue with the next job.
 - Validate HTTP byte ranges and lengths when resuming. Retry transient failures a limited number of times using backup URLs when available. Failed jobs can be retried manually.

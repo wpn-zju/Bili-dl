@@ -6,7 +6,7 @@ Windows 桌面版哔哩哔哩下载工具，基于 WPF 和 .NET Framework 4.8。
 
 #### 使用
 
-1. 运行 `Bili-dl\Bili-dl\bin\Release\Bili-dl.exe`。本地修复版需要从本仓库构建，[上游历史版本](https://github.com/xuan525/Bili-dl/releases)不包含这些改动。
+1. 从[本仓库的 Releases](https://github.com/wpn-zju/Bili-dl/releases/latest) 下载 `Bili-dl.exe` 并运行。需要 .NET Framework 4.8。要下载 DASH 音视频，请将 [FFmpeg](https://ffmpeg.org/download.html) 的 `ffmpeg.exe` 放在程序旁边或加入 PATH。
 2. 在搜索框输入关键词、完整 BV 号、AV 号、SS 号、EP 号或粘贴视频链接，按回车。支持 b23.tv 短链接和 `?p=2` 这样的分 P 参数。
 3. 在左侧选择分集，勾选所需的弹幕、字幕或「全部分集」，然后点击右侧清晰度加入队列。批量下载使用同一清晰度，遇到没有该清晰度的分集会提示失败，其他分集继续下载。
 4. 在下载队列里查看进度、重试失败任务或打开下载目录。关闭程序会保留队列和可续传的分段，移除任务会清理它的临时文件。旧版临时分段格式不同，升级后需重新下载。
