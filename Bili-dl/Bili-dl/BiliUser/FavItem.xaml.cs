@@ -20,7 +20,7 @@ namespace BiliUser
             TitleBox.Text = title;
             InfoBox.Text = string.Format("收藏于: {0}", TimeZone.CurrentTimeZone.ToLocalTime(new DateTime(1970, 1, 1)).AddSeconds(info).ToString("yyyy-MM-dd"));
 
-            if (cover != null)
+            if (!string.IsNullOrEmpty(cover))
                 ImageBox.Source = new BitmapImage(new Uri(cover));
         }
     }

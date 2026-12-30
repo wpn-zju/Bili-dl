@@ -78,8 +78,9 @@
                 <DropShadowEffect Color="#000000" ShadowDepth="2" BlurRadius="4" Direction="-90" Opacity="0.16"/>
             </Grid.Effect>
             <Grid.RowDefinitions>
-                <RowDefinition Height="30"/>
+                <RowDefinition Height="32"/>
                 <RowDefinition/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition/>
@@ -88,14 +89,13 @@
             <TextBlock x:Name="TitleBox" Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" Text="" FontSize="14" Margin="14,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis"/>
 
             <Border Grid.Row="1" Grid.Column="0" BorderThickness="0,1,1,0" BorderBrush="#cccccc">
-                <ListBox Grid.Row="1" Grid.Column="0" x:Name="PageList" Margin="2" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="False">
+                <ListBox Grid.Row="1" Grid.Column="0" x:Name="PageList" SelectionChanged="PageList_SelectionChanged" Margin="2" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="False">
                     <ListBox.Style>
                         <Style TargetType="ListBox">
                             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
                             <Setter Property="ItemContainerStyle">
                                 <Setter.Value>
                                     <Style TargetType="ListBoxItem">
-                                        <EventSetter Event="Selected" Handler="PageListItem_Selected"/>
                                         <Setter Property="OverridesDefaultStyle" Value="True"/>
                                         <Setter Property="FontSize" Value="14"/>
                                         <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
@@ -163,6 +163,11 @@
                 </ListBox>
             </Border>
 
+            <WrapPanel Grid.Row="2" Grid.ColumnSpan="2" Margin="12,8">
+                <CheckBox x:Name="Comments" Content="弹幕 XML" IsChecked="True" Margin="0,3,16,3"/>
+                <CheckBox x:Name="Subtitles" Content="字幕 JSON + SRT" IsChecked="True" Margin="0,3,16,3"/>
+                <CheckBox x:Name="AllParts" Content="全部分集" ToolTip="点击清晰度后，将所有分集按相同清晰度加入队列" Margin="0,3,0,3"/>
+            </WrapPanel>
             <Grid x:Name="PartsLoadingPrompt" Grid.Row="1" Grid.Column="0" Height="24" Width="86" Visibility="Hidden">
                 <Image gif:ImageBehavior.AnimatedSource="img/loading.gif" Width="24" Height="24" Stretch="None" VerticalAlignment="Center" HorizontalAlignment="Left"/>
                 <TextBlock Text="正在加载..." Foreground="#99a2aa" VerticalAlignment="Center" HorizontalAlignment="Right"/>

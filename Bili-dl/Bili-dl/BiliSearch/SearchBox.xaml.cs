@@ -235,65 +235,25 @@ namespace BiliSearch
 
         private List<Suggest> GetSuggest(string text)
         {
-            Dictionary<string, string> dic = new Dictionary<string, string>();
-            dic.Add("highlight", "1");
-            dic.Add("keyword", text);
+            if (VideoLink.TryParse(text, out _) || text.Contains("://")) return null;
             try
             {
-                Json.Value json = BiliApi.RequestJsonResult("https://app.bilibili.com/x/v2/search/suggest3", dic, true);
-
-                if (json["data"].Contains("list"))
+                var query = new Dictionary<string, string>
                 {
-                    List<Suggest> suggests = new List<Suggest>();
-                    foreach (Json.Value i in json["data"]["list"])
-                    {
-                        if (!i.Contains("term_type"))
-                        {
-                            Suggest suggest = new Suggest(i);
-                            suggests.Add(suggest);
-                        }
-                        else
-                        {
-                            switch ((int)i["term_type"])
-                            {
-                                case 1:
-                                    // General
-                                    Suggest suggest = new Suggest(i);
-                                    suggests.Add(suggest);
-                                    break;
-                                case 4:
-                                    // User
-
-                                    //UserSuggest userSuggest = new UserSuggest(i);     // TODO: UserSuggest is not valid any more (See constructor)
-                                    Suggest userSuggest = new Suggest(i);
-                                    suggests.Add(userSuggest);
-                                    break;
-                                case 5:
-                                    // Topic
-                                    Suggest topicSuggest = new Suggest(i);
-                                    suggests.Add(topicSuggest);
-                                    break;
-                                case 8:
-                                    //SeasonSuggest seasonSuggest = new SeasonSuggest(i);        // TODO: UserSuggest is not valid any more (See constructor)
-                                    Suggest seasonSuggest = new Suggest(i);
-                                    suggests.Add(seasonSuggest);
-                                    break;
-                                default:
-                                    Suggest defSuggest = new Suggest(i);
-                                    suggests.Add(defSuggest);
-                                    break;
-                            }
-                        }
-                    }
-                    suggests.Sort((x, y) => x.Position.CompareTo(y.Position));
-                    return suggests;
+                    { "term", text }, { "main_ver", "v1" }, { "func", "suggest" },
+                    { "suggest_type", "accurate" }, { "highlight", "1" }
+                };
+                var json = BiliApi.RequestJsonResult("https://s.search.bilibili.com/main/suggest", query);
+                var suggestions = new List<Suggest>();
+                foreach (var tag in json.Field("result").Items("tag"))
+                {
+                    var keyword = tag.Text("value", tag.Text("name"));
+                    if (keyword.Length > 0)
+                        suggestions.Add(new Suggest { Title = tag.Text("name", keyword), Keyword = keyword });
                 }
-                return null;
+                return suggestions.Count == 0 ? null : suggestions;
             }
-            catch (WebException)
-            {
-                return null;
-            }
+            catch (WebException) { return null; }
         }
 
         private void InputBox_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -328,7 +288,8 @@ namespace BiliSearch
             }
             else if (e.Key == Key.Enter)
             {
-                InputBox.Text = ((ListBoxItem)((ListBox)sender).SelectedItem).Tag.ToString();
+                if (!(SuggestList.SelectedItem is ListBoxItem selected)) return;
+                InputBox.Text = selected.Tag.ToString();
                 Confirm();
                 e.Handled = true;
             }

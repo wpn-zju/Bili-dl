@@ -58,7 +58,7 @@ namespace BiliSearch
         private void ResultBox_UserSelected(string title, object id, string type)
         {
             UserVideoListBox.Visibility = Visibility.Visible;
-            UserVideoListBox.LoadAsync((int)(long)id, 1, true);
+            UserVideoListBox.LoadAsync((long)id, 1, true);
         }
 
         private void UserVideoGrid_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

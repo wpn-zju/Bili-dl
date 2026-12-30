@@ -121,6 +121,7 @@ namespace Bili_dl
 
         private void IncreaseRetryIntervalBtn_Click(object sender, RoutedEventArgs e)
         {
+            if (settings.RetryInterval >= 60) return;
             settings.RetryInterval++;
             RetryIntervalBox.Text = settings.RetryInterval.ToString();
             ConfigUtil.ConfigManager.SetSettings(settings);
@@ -137,6 +138,7 @@ namespace Bili_dl
 
         private void IncreaseDownloadThreadsBtn_Click(object sender, RoutedEventArgs e)
         {
+            if (settings.DownloadThreads >= 16) return;
             settings.DownloadThreads++;
             DownloadThreadsBox.Text = settings.DownloadThreads.ToString();
             ConfigUtil.ConfigManager.SetSettings(settings);

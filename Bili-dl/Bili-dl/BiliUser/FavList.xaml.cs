@@ -33,49 +33,24 @@ namespace BiliUser
         }
 
         private CancellationTokenSource cancellationTokenSource;
-        public void LoadAsync()
+        public async void LoadAsync()
         {
-            if (cancellationTokenSource != null)
-                cancellationTokenSource.Cancel();
-            ContentViewer.ScrollToHome();
-            ContentPanel.Children.Clear();
-            cancellationTokenSource = new CancellationTokenSource();
-            CancellationToken cancellationToken = cancellationTokenSource.Token;
-
             LoadingPromptList.Visibility = Visibility.Visible;
             PagesBox.Visibility = Visibility.Hidden;
-
-            Task task = new Task(() =>
+            try
             {
-                Json.Value userinfo = BiliApi.RequestJsonResult("https://api.bilibili.com/x/web-interface/nav", null, false);
-                if (cancellationToken.IsCancellationRequested)
-                    return;
-                if (userinfo["code"] == 0)
-                {
-                    Dictionary<string, string> dic = new Dictionary<string, string>();
-                    dic.Add("pn", "1");
-                    dic.Add("ps", "100");
-                    dic.Add("up_mid", ((uint)userinfo["data"]["mid"]).ToString());
-                    dic.Add("is_space", "0");
-                    Json.Value json = BiliApi.RequestJsonResult("https://api.bilibili.com/medialist/gateway/base/created", dic, false);
-                    if (cancellationToken.IsCancellationRequested)
-                        return;
-                    if (json["code"] == 0)
-                        Dispatcher.Invoke(new Action(() =>
-                        {
-                            foreach (Json.Value folder in json["data"]["list"])
-                            {
-                                AddFavFolder(new FavFolder(folder["title"], folder["media_count"], folder["id"]));
-                            }
-                            AddFavFolder(new FavFolder(FavFolder.SpecialFolder.ToView));
-                        }));
-                }
-                Dispatcher.Invoke(new Action(() =>
-                {
-                    LoadingPromptList.Visibility = Visibility.Hidden;
-                }));
-            });
-            task.Start();
+                var nav = await BiliApi.RequestJsonResultAsync(BiliApi.Api + "/x/web-interface/nav");
+                var query = new Dictionary<string, string> { { "up_mid", nav.Data().Int("mid").ToString() } };
+                var folders = await BiliApi.RequestJsonResultAsync(BiliApi.Api + "/x/v3/fav/folder/created/list-all", query);
+                foreach (var folder in folders.Data().Items("list"))
+                    AddFavFolder(new FavFolder(folder.Text("title"), (int)folder.Int("media_count"), folder.Int("id")));
+            }
+            catch (Exception ex) { ContentPanel.Children.Add(new TextBlock { Text = ex.Message }); }
+            finally
+            {
+                AddFavFolder(new FavFolder(FavFolder.SpecialFolder.ToView));
+                LoadingPromptList.Visibility = Visibility.Hidden;
+            }
         }
 
         private readonly List<FavFolder> FavFolders = new List<FavFolder>();
@@ -103,96 +78,54 @@ namespace BiliUser
             VideoSelected?.Invoke(favItemSender.Title, favItemSender.Id);
         }
 
-        private int MediaId;
-        private void ShowFolder(int mediaId, int pagenum, bool init)
+        private long MediaId;
+        private async void ShowFolder(long mediaId, int pagenum, bool init)
         {
-            if (cancellationTokenSource != null)
-                cancellationTokenSource.Cancel();
+            cancellationTokenSource?.Cancel();
+            cancellationTokenSource = new CancellationTokenSource();
+            var token = cancellationTokenSource.Token;
             ContentViewer.ScrollToHome();
             ContentPanel.Children.Clear();
             MediaId = mediaId;
-            cancellationTokenSource = new CancellationTokenSource();
-            CancellationToken cancellationToken = cancellationTokenSource.Token;
-
             LoadingPromptFolder.Visibility = Visibility.Visible;
             PagesBox.Visibility = Visibility.Hidden;
-
-            if(mediaId >= 0)
+            bool fav = mediaId >= 0;
+            try
             {
-                Dictionary<string, string> dic = new Dictionary<string, string>();
-                dic.Add("media_id", mediaId.ToString());
-                dic.Add("pn", pagenum.ToString());
-                dic.Add("ps", "20");
-                dic.Add("keyword", "");
-                dic.Add("order", "mtime");
-                dic.Add("type", "0");
-                dic.Add("tid", "0");
-                dic.Add("jsonp", "jsonp");
-                Task task = new Task(() =>
+                var args = new Dictionary<string, string> { { "pn", pagenum.ToString() }, { "ps", "20" } };
+                if (fav)
                 {
-                    Json.Value json = BiliApi.RequestJsonResult("https://api.bilibili.com/medialist/gateway/base/spaceDetail", dic, false);
-                    if (cancellationToken.IsCancellationRequested)
-                        return;
-                    if (json["code"] == 0)
-                    {
-                        if(json["data"]["info"]["media_count"] > 0)
-                        {
-                            Dispatcher.Invoke(new Action(() =>
-                            {
-                                foreach (Json.Value media in json["data"]["medias"])
-                                {
-                                    FavItem favItem = new FavItem(media["title"], media["cover"], media["fav_time"], media["id"]);
-                                    favItem.PreviewMouseLeftButtonDown += FavItem_PreviewMouseLeftButtonDown;
-                                    ContentPanel.Children.Add(favItem);
-                                }
-                                if (init)
-                                    PagesBox.SetPage((int)Math.Ceiling((double)json["data"]["info"]["media_count"] / 20), 1, true);
-                                PagesBox.Visibility = Visibility.Visible;
-                            }));
-                        }
-                    }
-                    Dispatcher.Invoke(new Action(() =>
-                    {
-                        LoadingPromptFolder.Visibility = Visibility.Hidden;
-                    }));
-                });
-                task.Start();
+                    args.Add("media_id", mediaId.ToString());
+                    args.Add("order", "mtime");
+                    args.Add("type", "0");
+                    args.Add("platform", "web");
+                }
+                var path = fav ? "/x/v3/fav/resource/list" : "/x/v2/history/toview/web";
+                var response = await BiliApi.RequestJsonResultAsync(BiliApi.Api + path, args);
+                if (token.IsCancellationRequested) return;
+                var data = response.Data();
+                foreach (var media in data.Items(fav ? "medias" : "list"))
+                {
+                    if (fav && media.Int("type", 2) != 2) continue;
+                    var item = new FavItem(media.Text("title"), BiliApi.Https(media.Text(fav ? "cover" : "pic")),
+                        media.Int(fav ? "fav_time" : "add_at"), media.Int(fav ? "id" : "aid"));
+                    item.PreviewMouseLeftButtonDown += FavItem_PreviewMouseLeftButtonDown;
+                    ContentPanel.Children.Add(item);
+                }
+                long count = fav ? data.Field("info").Int("media_count") : data.Int("count");
+                if (init) PagesBox.SetPage((int)Math.Ceiling(count / 20.0), 1, true);
+                if (count > 20) PagesBox.Visibility = Visibility.Visible;
+                if (ContentPanel.Children.Count == 0)
+                    ContentPanel.Children.Add(new TextBlock { Text = "本页没有视频" });
             }
-            else
+            catch (Exception ex)
             {
-                Task task = new Task(() =>
-                {
-                    Dictionary<string, string> dic = new Dictionary<string, string>();
-                    dic.Add("pn", pagenum.ToString());
-                    dic.Add("ps", "20");
-                    Json.Value json = BiliApi.RequestJsonResult("https://api.bilibili.com/x/v2/history/toview/web", dic, false);
-                    if (cancellationToken.IsCancellationRequested)
-                        return;
-                    if (json["code"] == 0)
-                    {
-                        Dispatcher.Invoke(new Action(() =>
-                        {
-                            if(json["data"]["count"] > 0)
-                            {
-                                foreach (Json.Value media in json["data"]["list"])
-                                {
-                                    FavItem favItem = new FavItem(media["title"], media["pic"], media["add_at"], media["aid"]);
-                                    favItem.PreviewMouseLeftButtonDown += FavItem_PreviewMouseLeftButtonDown;
-                                    ContentPanel.Children.Add(favItem);
-                                }
-                                if (init)
-                                    PagesBox.SetPage((int)Math.Ceiling((double)json["data"]["count"] / 20), 1, true);
-                                PagesBox.Visibility = Visibility.Visible;
-                            }
-                            
-                        }));
-                    }
-                    Dispatcher.Invoke(new Action(() =>
-                    {
-                        LoadingPromptFolder.Visibility = Visibility.Hidden;
-                    }));
-                });
-                task.Start();
+                if (!token.IsCancellationRequested)
+                    ContentPanel.Children.Add(new TextBlock { Text = ex.Message });
+            }
+            finally
+            {
+                if (!token.IsCancellationRequested) LoadingPromptFolder.Visibility = Visibility.Hidden;
             }
         }
 

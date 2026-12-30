@@ -77,7 +77,9 @@
             <Run Text="  "/>
             <Run x:Name="Quality" Text=""/>
         </TextBlock>
-        <TextBlock x:Name="InfoBox" Text="" FontSize="12" Opacity="0.5" Margin="15,0,50,22" VerticalAlignment="Bottom" HorizontalAlignment="Stretch" TextTrimming="CharacterEllipsis"/>
+        <Button x:Name="RetryBtn" Content="重试" Click="Retry_Click" Visibility="Collapsed"
+                HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,10,22" Padding="5,1"/>
+        <TextBlock x:Name="InfoBox" Text="" FontSize="12" Opacity="0.5" Margin="15,0,64,22" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" VerticalAlignment="Bottom" HorizontalAlignment="Stretch" TextTrimming="CharacterEllipsis"/>
         <ProgressBar x:Name="PBar" Foreground="#00a1d6" Value="0" HorizontalAlignment="Stretch" Height="10" Margin="10,0,10,10" VerticalAlignment="Bottom"/>
     </Grid>
 </UserControl>

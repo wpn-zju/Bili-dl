@@ -22,6 +22,11 @@ namespace BiliDownload
             ItemMap = new Dictionary<DownloadQueueItem, ListBoxItem>();
 
             DownloadManager.Appended += DownloadManager_Appended;
+            Unloaded += (s, e) =>
+            {
+                DownloadManager.Appended -= DownloadManager_Appended;
+                foreach (var item in ItemMap.Keys) item.Detach();
+            };
             foreach(DownloadTask downloadTask in DownloadManager.TaskList)
             {
                 Append(downloadTask);
@@ -52,9 +57,12 @@ namespace BiliDownload
             ItemMap.Add(downloadQueueItem, listBoxItem);
         }
 
-        private void DownloadQueueItem_Remove(DownloadQueueItem downloadQueueItem)
+        private async void DownloadQueueItem_Remove(DownloadQueueItem downloadQueueItem)
         {
-            DownloadManager.Remove(downloadQueueItem.downloadTask);
+            downloadQueueItem.IsEnabled = false;
+            await DownloadManager.Remove(downloadQueueItem.downloadTask);
+            downloadQueueItem.Detach();
+            if (!ItemMap.ContainsKey(downloadQueueItem)) return;
             QueueList.Items.Remove(ItemMap[downloadQueueItem]);
             ItemMap.Remove(downloadQueueItem);
         }
@@ -63,6 +71,8 @@ namespace BiliDownload
         {
             Dispatcher.Invoke(new Action(() =>
             {
+                downloadQueueItem.Detach();
+                if (!ItemMap.ContainsKey(downloadQueueItem)) return;
                 QueueList.Items.Remove(ItemMap[downloadQueueItem]);
                 ItemMap.Remove(downloadQueueItem);
             }));
@@ -70,7 +80,9 @@ namespace BiliDownload
 
         private void OpenDownloadDirectoryBtn_Click(object sender, RoutedEventArgs e)
         {
-            System.Diagnostics.Process.Start(string.Format("\"{0}\"", ConfigManager.GetSettings().DownloadPath + "\\"));
+            string directory = ConfigManager.GetSettings().DownloadPath;
+            System.IO.Directory.CreateDirectory(directory);
+            System.Diagnostics.Process.Start(directory);
         }
 
         private void QueuePanel_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

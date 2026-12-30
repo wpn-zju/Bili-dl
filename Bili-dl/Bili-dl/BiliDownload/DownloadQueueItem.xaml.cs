@@ -40,6 +40,18 @@ namespace BiliDownload
 
             downloadTask.StatusUpdate += DownloadTask_StatusUpdate;
             downloadTask.Finished += DownloadTask_Finished;
+            DownloadTask_StatusUpdate(downloadTask, downloadTask.ProgressPercentage, 0, downloadTask.State);
+        }
+
+        public void Detach()
+        {
+            downloadTask.StatusUpdate -= DownloadTask_StatusUpdate;
+            downloadTask.Finished -= DownloadTask_Finished;
+        }
+
+        private void Retry_Click(object sender, RoutedEventArgs e)
+        {
+            DownloadManager.Retry(downloadTask);
         }
 
         private void DownloadTask_StatusUpdate(DownloadTask downloadTask, double progressPercentage, long bps, DownloadTask.Status status)
@@ -48,8 +60,15 @@ namespace BiliDownload
             {
                 Dispatcher.Invoke(new Action(() =>
                 {
+                    RetryBtn.Visibility = status == DownloadTask.Status.AnalysisFailed ? Visibility.Visible : Visibility.Collapsed;
                     switch (status)
                     {
+                        case DownloadTask.Status.Waiting:
+                            InfoBox.Text = "等待中…";
+                            break;
+                        case DownloadTask.Status.Extras:
+                            InfoBox.Text = "正在保存附加文件…";
+                            break;
                         case DownloadTask.Status.Downloading:
                             InfoBox.Foreground = new SolidColorBrush(Color.FromRgb(0x00, 0x00, 0x00));
                             InfoBox.Text = string.Format("{0:0.0}%    {1}    下载中...", progressPercentage, FormatBps(bps));
@@ -72,7 +91,7 @@ namespace BiliDownload
                             break;
                         case DownloadTask.Status.AnalysisFailed:
                             InfoBox.Foreground = new SolidColorBrush(Color.FromRgb(0xf2, 0x5d, 0x8e));
-                            InfoBox.Text = string.Format("获取下载地址失败，将在{0}秒后重试", bps);
+                            InfoBox.Text = downloadTask.Error;
                             break;
                     }
                     

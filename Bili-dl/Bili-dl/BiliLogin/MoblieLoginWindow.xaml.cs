@@ -20,7 +20,7 @@ namespace BiliLogin
         /// <param name="sender">Sender</param>
         /// <param name="cookies">Identity cookie</param>
         /// <param name="uid">Loged in uid</param>
-        public delegate void LoggedInDel(MoblieLoginWindow sender, CookieCollection cookies, uint uid);
+        public delegate void LoggedInDel(MoblieLoginWindow sender, CookieCollection cookies, long uid);
         /// <summary>
         /// Occurs when user logged in.
         /// </summary>
@@ -50,8 +50,12 @@ namespace BiliLogin
         public MoblieLoginWindow(Window parent)
         {
             InitializeComponent();
+            Closed += (s, e) => Canceled?.Invoke(this);
             if (parent != null)
+            {
                 parent.Closed += Parent_Closed;
+                Closed += (sender, e) => parent.Closed -= Parent_Closed;
+            }
         }
 
         private void Parent_Closed(object sender, EventArgs e)
@@ -72,7 +76,6 @@ namespace BiliLogin
 
         private void CloseBtn_Click(object sender, RoutedEventArgs e)
         {
-            Canceled?.Invoke(this);
             this.Close();
         }
 
@@ -106,8 +109,9 @@ namespace BiliLogin
             }));
         }
 
-        private void BiliLoginQR_LoggedIn(BiliLoginQR sender, CookieCollection cookies, uint uid)
+        private void BiliLoginQR_LoggedIn(BiliLoginQR sender, CookieCollection cookies, long uid)
         {
+            Canceled = null;
             LoggedIn?.Invoke(this, cookies, uid);
         }
 
@@ -132,6 +136,7 @@ namespace BiliLogin
             Dispatcher.Invoke(new Action(() =>
             {
                 QrImageBox.Visibility = Visibility.Hidden;
+                ReloadGrid.ToolTip = ex.Message;
             }));
             ConnectionFailed?.Invoke(this, ex);
         }

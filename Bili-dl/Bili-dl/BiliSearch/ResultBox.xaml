@@ -101,7 +101,7 @@
                     <RowDefinition Height="6*"/>
                     <RowDefinition/>
                 </Grid.RowDefinitions>
-                <TextBlock Grid.Column="0" Grid.Row="0" Text="没有相关数据" FontSize="26" Foreground="#99a2aa" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                <TextBlock Grid.Column="0" Grid.Row="0" x:Name="ResultMessage" Text="没有相关数据" TextWrapping="Wrap" FontSize="16" Foreground="#99a2aa" VerticalAlignment="Center" HorizontalAlignment="Center"/>
                 <Image Source="img/no_more.png" Grid.Column="0" Grid.Row="1" Grid.ColumnSpan="2"/>
             </Grid>
         </Grid>

@@ -8,11 +8,12 @@
     <OutputType>WinExe</OutputType>
     <RootNamespace>Bili_dl</RootNamespace>
     <AssemblyName>Bili-dl</AssemblyName>
-    <TargetFrameworkVersion>v4.5.2</TargetFrameworkVersion>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
     <FileAlignment>512</FileAlignment>
     <ProjectTypeGuids>{60dc8134-eba5-43b8-bcc9-bb4bc16c2548};{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}</ProjectTypeGuids>
     <WarningLevel>4</WarningLevel>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <TargetFrameworkProfile />
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
     <PlatformTarget>AnyCPU</PlatformTarget>
@@ -76,6 +77,10 @@
       <DependentUpon>FavFolder.xaml</DependentUpon>
     </Compile>
     <Compile Include="Common\BiliApi.cs" />
+    <Compile Include="Common\VideoLink.cs" />
+    <Compile Include="BiliDownload\Playback.cs" />
+    <Compile Include="BiliDownload\MediaTransfer.cs" />
+    <Compile Include="BiliDownload\Sidecars.cs" />
     <Compile Include="BiliDownload\DownloadFinishedNotification.cs" />
     <Compile Include="BiliDownload\DownloadInfo.cs" />
     <Compile Include="BiliDownload\DownloadManager.cs" />

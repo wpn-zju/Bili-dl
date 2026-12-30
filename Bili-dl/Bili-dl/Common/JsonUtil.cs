@@ -788,6 +788,7 @@ namespace JsonUtil
 
             #region Private fileds
 
+            [ThreadStatic]
             private static StringBuilder stringBuilder;
 
             #endregion
@@ -816,7 +817,7 @@ namespace JsonUtil
                 {
                     ParseKeyValuePaire(streamReader, out string key, out Value value, out int end);
                     if (key != null)
-                        dic.Add(key, value);
+                        dic[key] = value;
                     if (end == '}')
                         break;
                     else if (end != ',')
@@ -964,7 +965,7 @@ namespace JsonUtil
                                         case "false":
                                             return new Value.Boolean(false);
                                         default:
-                                            if (double.TryParse(value, out double result))
+                                            if (double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double result))
                                                 return new Value.Number(result);
                                             else
                                                 throw new JsonParseException("Unexpacted value type", streamReader.BaseStream.Position);

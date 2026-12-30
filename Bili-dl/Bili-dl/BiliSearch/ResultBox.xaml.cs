@@ -3,8 +3,6 @@ using JsonUtil;
 using System;
 using System.Collections.Generic;
 using System.Net;
-using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -66,19 +64,12 @@ namespace BiliSearch
 
             public Video(Json.Value json)
             {
-                Pic = json["pic"];
-                if (!Pic.StartsWith("http"))
-                {
-                    Pic = "https:" + Pic;
-                }
-                Title = WebUtility.HtmlDecode(json["title"]);
-                Play = json["play"];
-                if (json.Contains("pubdate"))
-                    Pubdate = json["pubdate"];
-                else
-                    Pubdate = json["created"];
-                Author = Regex.Unescape(json["author"]);
-                Aid = json["aid"];
+                Pic = BiliApi.Https(json.Text("pic"));
+                Title = WebUtility.HtmlDecode(json.Text("title"));
+                Play = json.Int("play");
+                Pubdate = json.Int("pubdate", json.Int("created"));
+                Author = json.Text("author");
+                Aid = json.Int("aid");
             }
         }
 
@@ -100,18 +91,18 @@ namespace BiliSearch
             public string SeasonTypeName;
             public string OrgTitle;
 
-            public Season(Json.Value json, Json.Value cardsJson)
+            public Season(Json.Value json)
             {
-                Cover = Regex.Unescape(json["cover"]);
-                Title = WebUtility.HtmlDecode(json["title"]);
-                Styles = json["styles"];
-                Areas = json["areas"];
-                Pubtime = json["pubtime"];
-                Cv = json["cv"];
-                Description = json["desc"];
-                SeasonId = json["season_id"];
-                SeasonTypeName = cardsJson["result"][SeasonId.ToString()]["season_type_name"];
-                OrgTitle = WebUtility.HtmlDecode(json["org_title"]);
+                Cover = BiliApi.Https(json.Text("cover"));
+                Title = WebUtility.HtmlDecode(json.Text("title"));
+                Styles = json.Text("styles");
+                Areas = json.Text("areas");
+                Pubtime = json.Int("pubtime");
+                Cv = json.Text("cv");
+                Description = json.Text("desc");
+                SeasonId = json.Int("season_id");
+                SeasonTypeName = json.Text("season_type_name");
+                OrgTitle = WebUtility.HtmlDecode(json.Text("org_title"));
             }
         }
 
@@ -131,12 +122,12 @@ namespace BiliSearch
 
             public User(Json.Value json)
             {
-                Mid = json["mid"];
-                Upic = "https:" + json["upic"];
-                Uname = json["uname"];
-                Videos = json["videos"];
-                Fans = json["fans"];
-                Usign = json["usign"];
+                Mid = json.Int("mid");
+                Upic = BiliApi.Https(json.Text("upic"));
+                Uname = json.Text("uname");
+                Videos = json.Int("videos");
+                Fans = json.Int("fans");
+                Usign = json.Text("usign");
             }
         }
 
@@ -155,160 +146,124 @@ namespace BiliSearch
         /// Search a text asynchronously.
         /// </summary>
         /// <param name="text">text</param>
-        public void SearchAsync(string text, int pagenum)
+        public async void SearchAsync(string text, int pagenum)
         {
-            SearchText = text;
-
-            long aid = FindAid(text);
-            if (aid >= 0)
-            {
-                HistoryBox.Insert(text);
-                VideoSelected?.Invoke("Av" + aid.ToString(), aid, "aid");
-                return;
-            }
-
-            string bvid = FindBvid(text);
-            if (bvid != null)
-            {
-                HistoryBox.Insert(text);
-                VideoSelected?.Invoke("Bv" + bvid, bvid, "bvid");
-                return;
-            }
-
-            if (cancellationTokenSource != null)
-                cancellationTokenSource.Cancel();
-            ContentViewer.ScrollToHome();
-            ContentPanel.Children.Clear();
-            PagesBox.Visibility = Visibility.Hidden;
-            if (text != null && text.Trim() != string.Empty)
+            SearchText = text = text?.Trim() ?? "";
+            cancellationTokenSource?.Cancel();
+            LoadingPrompt.Visibility = Visibility.Hidden;
+            NoMoreGrid.Visibility = Visibility.Collapsed;
+            cancellationTokenSource = new CancellationTokenSource();
+            var token = cancellationTokenSource.Token;
+            var shortUrl = VideoLink.ShortUrl(text);
+            if (shortUrl != null)
             {
                 HistoryBox.Insert(text);
                 HistoryBox.Visibility = Visibility.Hidden;
-                TypeBtn.IsChecked = true;
-
-                cancellationTokenSource = new CancellationTokenSource();
-                CancellationToken cancellationToken = cancellationTokenSource.Token;
-
-                LoadingPrompt.Visibility = Visibility.Visible;
-                NoMoreGrid.Visibility = Visibility.Collapsed;
                 ContentViewer.Visibility = Visibility.Collapsed;
-                Task task = new Task(() =>
+                LoadingPrompt.Visibility = Visibility.Visible;
+                try
                 {
-                    string type = NavType;
-                    Json.Value json = GetResult(text, type, pagenum);
-                    if (json != null)
-                        Dispatcher.Invoke(new Action(() =>
-                        {
-                            if (cancellationToken.IsCancellationRequested)
-                                return;
-                            ShowResult(json, type);
-                            PagesBox.SetPage((int)json["data"]["numPages"], (int)json["data"]["page"], false);
-                            PagesBox.Visibility = Visibility.Visible;
-                            LoadingPrompt.Visibility = Visibility.Hidden;
-                        }));
-                });
-                task.Start();
+                    var resolved = await Task.Run(() => VideoLink.Resolve(shortUrl));
+                    if (!token.IsCancellationRequested) VideoSelected?.Invoke(text, resolved, "link");
+                }
+                catch (Exception ex)
+                {
+                    if (token.IsCancellationRequested) return;
+                    ResultMessage.Text = ex.Message;
+                    NoMoreGrid.Visibility = Visibility.Visible;
+                }
+                finally
+                {
+                    if (!token.IsCancellationRequested) LoadingPrompt.Visibility = Visibility.Hidden;
+                }
+                return;
             }
-            else
+            if (VideoLink.TryParse(text, out var link))
+            {
+                HistoryBox.Insert(text);
+                VideoSelected?.Invoke(text, link, "link");
+                return;
+            }
+
+            ContentViewer.ScrollToHome();
+            ContentPanel.Children.Clear();
+            PagesBox.Visibility = Visibility.Hidden;
+            ContentViewer.Visibility = Visibility.Collapsed;
+            if (text.Length == 0)
             {
                 HistoryBox.Visibility = Visibility.Visible;
+                return;
             }
-        }
-
-        private long FindAid(string text)
-        {
-            Match match = Regex.Match(text, "[Aa][Vv](?<Aid>[0-9]+)");
-            if (match.Success)
-                return long.Parse(match.Groups["Aid"].Value);
-            return -1;
-        }
-
-        private string FindBvid(string text)
-        {
-            Match match = Regex.Match(text, "[Bb][Vv](?<Bvid>[0-9a-zA-Z]+)");
-            if (match.Success)
-                return match.Groups["Bvid"].Value;
-            return null;
-        }
-
-        private Json.Value GetResult(string text, string type, int pagenum)
-        {
-            Dictionary<string, string> dic = new Dictionary<string, string>();
-            dic.Add("jsonp", "jsonp");
-            dic.Add("highlight", "1");
-            dic.Add("search_type", type);
-            dic.Add("keyword", text);
-            dic.Add("page", pagenum.ToString());
+            HistoryBox.Insert(text);
+            HistoryBox.Visibility = Visibility.Hidden;
+            LoadingPrompt.Visibility = Visibility.Visible;
+            string type = NavType ?? "video";
             try
             {
-                Json.Value json = BiliApi.RequestJsonResult("https://api.bilibili.com/x/web-interface/search/type", dic, true);
-                return json;
-            }
-            catch (System.Net.WebException)
-            {
-                return null;
-            }
-
-        }
-
-        private async void ShowResult(Json.Value json, string type)
-        {
-            if (json["code"] == 0 && json["data"]["numResults"] > 0)
-            {
-                switch (type)
+                var query = new Dictionary<string, string>
                 {
-                    case "video":
-                        foreach (Json.Value v in json["data"]["result"])
-                        {
-                            Video video = new Video(v);
-                            ResultVideo resultVideo = new ResultVideo(video);
-                            resultVideo.PreviewMouseLeftButtonDown += ResultVideo_PreviewMouseLeftButtonDown;
-                            ContentPanel.Children.Add(resultVideo);
-                        }
-                        break;
-                    case "media_bangumi":
-                    case "media_ft":
-                        StringBuilder stringBuilderBangumi = new StringBuilder();
-                        foreach (Json.Value v in json["data"]["result"])
-                        {
-                            stringBuilderBangumi.Append(',');
-                            stringBuilderBangumi.Append(((uint)v["season_id"]).ToString());
-                        }
-                        Dictionary<string, string> dic = new Dictionary<string, string>();
-                        dic.Add("season_ids", stringBuilderBangumi.ToString().Substring(1));
-                        try
-                        {
-                            Json.Value cardsJson = await BiliApi.RequestJsonResultAsync("https://api.bilibili.com/pgc/web/season/cards", dic, true);
-                            foreach (Json.Value v in json["data"]["result"])
-                            {
-                                Season season = new Season(v, cardsJson);
-                                ResultSeason resultSeason = new ResultSeason(season);
-                                resultSeason.PreviewMouseLeftButtonDown += ResultSeason_PreviewMouseLeftButtonDown;
-                                ContentPanel.Children.Add(resultSeason);
-                            }
-                        }
-                        catch (WebException)
-                        {
-
-                        }
-                        break;
-                    case "bili_user":
-                        foreach (Json.Value v in json["data"]["result"])
-                        {
-                            User user = new User(v);
-                            ResultUser resultUser = new ResultUser(user);
-                            resultUser.PreviewMouseLeftButtonDown += ResultUser_PreviewMouseLeftButtonDown;
-                            ContentPanel.Children.Add(resultUser);
-                        }
-                        break;
+                    { "highlight", "1" }, { "search_type", type },
+                    { "keyword", text }, { "page", pagenum.ToString() }
+                };
+                var json = await BiliApi.RequestJsonResultAsync(BiliApi.Api + "/x/web-interface/wbi/search/type", query, true);
+                if (token.IsCancellationRequested) return;
+                var data = json.Data();
+                ShowResult(data, type);
+                if (ContentPanel.Children.Count == 0)
+                {
+                    ResultMessage.Text = "没有相关数据";
+                    NoMoreGrid.Visibility = Visibility.Visible;
+                    return;
                 }
-
+                PagesBox.SetPage((int)data.Int("numPages", 1), pagenum, false);
+                PagesBox.Visibility = Visibility.Visible;
                 ContentViewer.Visibility = Visibility.Visible;
             }
-            else
+            catch (Exception ex)
             {
+                if (token.IsCancellationRequested) return;
+                ResultMessage.Text = "搜索失败，" + ex.Message;
                 NoMoreGrid.Visibility = Visibility.Visible;
             }
+            finally
+            {
+                if (!token.IsCancellationRequested) LoadingPrompt.Visibility = Visibility.Hidden;
+            }
+        }
+
+        private void ShowResult(Json.Value data, string type)
+        {
+            switch (type)
+            {
+                case "video":
+                    foreach (Json.Value v in data.Items("result"))
+                    {
+                        Video video = new Video(v);
+                        ResultVideo resultVideo = new ResultVideo(video);
+                        resultVideo.PreviewMouseLeftButtonDown += ResultVideo_PreviewMouseLeftButtonDown;
+                        ContentPanel.Children.Add(resultVideo);
+                    }
+                    break;
+                case "media_bangumi":
+                case "media_ft":
+                    foreach (var v in data.Items("result"))
+                    {
+                        var result = new ResultSeason(new Season(v));
+                        result.PreviewMouseLeftButtonDown += ResultSeason_PreviewMouseLeftButtonDown;
+                        ContentPanel.Children.Add(result);
+                    }
+                    break;
+                case "bili_user":
+                    foreach (Json.Value v in data.Items("result"))
+                    {
+                        User user = new User(v);
+                        ResultUser resultUser = new ResultUser(user);
+                        resultUser.PreviewMouseLeftButtonDown += ResultUser_PreviewMouseLeftButtonDown;
+                        ContentPanel.Children.Add(resultUser);
+                    }
+                    break;
+            }
+
         }
 
         private void ResultUser_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)

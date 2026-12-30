@@ -1,70 +1,65 @@
-﻿using System;
+﻿using ConfigUtil;
+using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
 
 namespace BiliDownload
 {
     public static class DownloadManager
     {
-        public static List<DownloadTask> TaskList { get; private set; }
+        public static List<DownloadTask> TaskList { get; } = new List<DownloadTask>();
+        public static event Action<DownloadTask> Appended;
+        private static bool closing;
 
-        public delegate void AppendedHandler(DownloadTask downloadTask);
-        public static event AppendedHandler Appended;
-
-        static DownloadManager()
+        public static int AppendAll(List<DownloadTask> tasks)
         {
-            TaskList = new List<DownloadTask>();
-        }
-
-        public static bool Append(DownloadTask downloadTask)
-        {
-            foreach (DownloadTask i in TaskList)
+            var existing = new HashSet<(long, long, uint)>(TaskList.Select(x => (x.Aid, x.Cid, x.Qn)));
+            var added = tasks.Where(t => existing.Add((t.Aid, t.Cid, t.Qn))).ToList();
+            ConfigManager.AppendDownloadInfos(added.Select(t => t.Info));
+            foreach (var task in added)
             {
-                if (i.Aid == downloadTask.Aid &&
-                    i.Cid == downloadTask.Cid &&
-                    i.Qn == downloadTask.Qn)
-                {
-                    return false;
-                }
+                task.Finished += Finished;
+                TaskList.Add(task);
+                Appended?.Invoke(task);
             }
-
-            downloadTask.Finished += DownloadTask_Finished;
-            downloadTask.StatusUpdate += DownloadTask_StatusUpdate;
-            TaskList.Add(downloadTask);
-
-            if (!TaskList[0].IsRunning)
-                TaskList[0].Start();
-
-            ConfigUtil.ConfigManager.AppendDownloadInfo(downloadTask.Info);
-            Appended?.Invoke(downloadTask);
-            return true;
+            Schedule();
+            return added.Count;
         }
 
-        private static void DownloadTask_StatusUpdate(DownloadTask downloadTask, double progressPercentage, long bps, DownloadTask.Status statues)
+        internal static void Schedule()
         {
-            Console.WriteLine("{0} {1} {2}", downloadTask.Title, progressPercentage, statues);
+            if (closing || TaskList.Any(x => x.IsRunning)) return;
+            TaskList.FirstOrDefault(x => x.State == DownloadTask.Status.Waiting)?.Start();
         }
 
-        private static void DownloadTask_Finished(DownloadTask downloadTask, string filepath)
+        private static void Finished(DownloadTask task, string path)
         {
-            Console.WriteLine("Finished");
-            TaskList.RemoveAt(0);
-            ConfigUtil.ConfigManager.RemoveDownloadInfo(downloadTask.Info);
-            if (TaskList.Count > 0)
-                TaskList[0].Start();
+            TaskList.Remove(task);
+            ConfigManager.RemoveDownloadInfo(task.Info);
         }
 
-        public static void Remove(DownloadTask downloadTask)
+        public static void Retry(DownloadTask task)
         {
-            downloadTask.Clean();
-            TaskList.Remove(downloadTask);
-            ConfigUtil.ConfigManager.RemoveDownloadInfo(downloadTask.Info);
+            if (task.IsRunning || task.Error == null || !TaskList.Contains(task)) return;
+            task.Reset();
+            Schedule();
         }
 
-        public static void StopAll()
+        public static async Task Remove(DownloadTask task)
         {
-            foreach (DownloadTask downloadTask in TaskList)
-                if (downloadTask.IsRunning)
-                    downloadTask.Stop();
+            try { await task.Stop(); }
+            catch (Exception ex) { System.Diagnostics.Trace.WriteLine(ex.Message); }
+            task.Clean();
+            TaskList.Remove(task);
+            ConfigManager.RemoveDownloadInfo(task.Info);
+            Schedule();
+        }
+
+        public static Task StopAll()
+        {
+            closing = true;
+            return Task.WhenAll(TaskList.Where(t => t.IsRunning).Select(t => t.Stop()));
         }
     }
 }

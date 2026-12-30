@@ -12,11 +12,11 @@ namespace BiliUser
         public delegate void SelectedHandler(FavFolder sender);
         public event SelectedHandler Selected;
 
-        public int Mid { get; set; }
+        public long Mid { get; set; }
 
         private SolidColorBrush TitleDefaultBrush = new SolidColorBrush(Colors.Black);
 
-        public FavFolder(string title, int count, int mid)
+        public FavFolder(string title, int count, long mid)
         {
             InitializeComponent();
 

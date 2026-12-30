@@ -1,10 +1,10 @@
-﻿using JsonUtil;
+﻿using Bili;
+using System.Threading.Tasks;
 using QRCoder;
 using System;
 using System.Drawing;
 using System.IO;
 using System.Net;
-using System.Text;
 using System.Threading;
 using System.Windows;
 
@@ -45,7 +45,7 @@ namespace BiliLogin
         /// <param name="sender">Sender</param>
         /// <param name="cookies">Identity cookie</param>
         /// <param name="uid">Loged in uid</param>
-        public delegate void LoggedInDel(BiliLoginQR sender, CookieCollection cookies, uint uid);
+        public delegate void LoggedInDel(BiliLoginQR sender, CookieCollection cookies, long uid);
         /// <summary>
         /// Occurs when user logged in.
         /// </summary>
@@ -82,145 +82,73 @@ namespace BiliLogin
         /// </summary>
         public event TimeoutDel Timeout;
 
-        private Thread loginListenerThread;
-        private string oauthKey;
-        private bool isTimeout;
+        private const string Endpoint = "https://passport.bilibili.com/x/passport-login/web/qrcode/";
+        private readonly CancellationTokenSource stop = new CancellationTokenSource();
 
         public BiliLoginQR(Window parent)
         {
-            isTimeout = false;
-            if (parent != null)
-                parent.Closed += Parent_Closed;
+            parent.Closed += (s, e) => stop.Cancel();
         }
 
-        private void Parent_Closed(object sender, EventArgs e)
+        public async void Begin()
         {
-            Stop();
-        }
-
-        /// <summary>
-        /// Begin the login listener.
-        /// </summary>
-        public void Begin()
-        {
-            Stop();
-            loginListenerThread = new Thread(LoginListener);
-            loginListenerThread.Start();
-        }
-
-        /// <summary>
-        /// Stop the login listener.
-        /// </summary>
-        public void Stop()
-        {
-            if (loginListenerThread != null)
-            {
-                loginListenerThread.Abort();
-                loginListenerThread.Join();
-            }
-        }
-
-        /// <summary>
-        /// Initialize a new login.
-        /// </summary>
-        /// <returns>Successful</returns>
-        public bool Init()
-        {
+            var token = stop.Token;
+            var jar = new CookieContainer();
             try
             {
-                HttpWebRequest request = (HttpWebRequest)WebRequest.Create("https://passport.bilibili.com/qrcode/getLoginUrl");
-                string result;
-                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
-                    using(Stream stream = response.GetResponseStream())
-                        using(StreamReader reader = new StreamReader(stream))
-                            result = reader.ReadToEnd();
-
-
-                Json.Value getLoginUrl = Json.Parser.Parse(result);
-                LoginUrlRecieved?.Invoke(this, getLoginUrl["data"]["url"]);
-                Bitmap qrBitmap = RenderQrCode(getLoginUrl["data"]["url"]);
-                QRImageLoaded?.Invoke(this, qrBitmap);
-                oauthKey = getLoginUrl["data"]["oauthKey"];
-                return true;
-            }
-            catch (WebException ex)
-            {
-                ConnectionFailed?.Invoke(this, ex);
-                return false;
-            }
-
-        }
-
-        private void LoginListener()
-        {
-            while (!Init())
-            {
-                Thread.Sleep(5000);
-            }
-            while (true)
-            {
-                try
+                var data = await Task.Run(() => BiliApi.Parse(BiliApi.Read(
+                    BiliApi.CreateRequest(Endpoint + "generate", jar))).Data());
+                token.ThrowIfCancellationRequested();
+                string url = data.Text("url");
+                string key = data.Text("qrcode_key");
+                if (url.Length == 0 || key.Length == 0) throw new InvalidDataException("二维码生成失败");
+                LoginUrlRecieved?.Invoke(this, url);
+                using (var image = RenderQrCode(url))
+                    QRImageLoaded?.Invoke(this, image);
+                Updated?.Invoke(this);
+                string poll = Endpoint + "poll?qrcode_key=" + Uri.EscapeDataString(key);
+                while (true)
                 {
-                    HttpWebRequest request = (HttpWebRequest)WebRequest.Create("https://passport.bilibili.com/qrcode/getLoginInfo");
-                    byte[] data = Encoding.UTF8.GetBytes("oauthKey=" + oauthKey);
-                    request.Method = "POST";
-                    request.ContentLength = data.Length;
-                    request.ContentType = "application/x-www-form-urlencoded; charset=UTF-8";
-                    request.CookieContainer = new CookieContainer();
-                    using(Stream postStream = request.GetRequestStream())
-                        postStream.Write(data, 0, data.Length);
-                    string result;
-                    CookieCollection cookieCollection;
-                    using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                    await Task.Delay(2000, token);
+                    var state = await Task.Run(() => BiliApi.Parse(BiliApi.Read(
+                        BiliApi.CreateRequest(poll, jar))).Data());
+                    token.ThrowIfCancellationRequested();
+                    switch (state.Int("code", -1))
                     {
-                        cookieCollection = response.Cookies;
-                        using(Stream stream = response.GetResponseStream())
-                            using (StreamReader reader = new StreamReader(stream))
-                                result = reader.ReadToEnd();
-                    }
-
-                    Json.Value loginInfo = Json.Parser.Parse(result);
-                    if (loginInfo["status"])
-                    {
-                        uint uid = 0;
-                        foreach (Cookie cookie in cookieCollection)
-                        {
-                            if (cookie.Name == "DedeUserID")
-                            {
-                                uid = uint.Parse(cookie.Value);
-                            }
-                        }
-                        LoggedIn?.Invoke(this, cookieCollection, uid);
-                        break;
-                    }
-                    switch ((int)loginInfo["data"])
-                    {
-                        case -2:
-                            if (!isTimeout)
-                            {
-                                isTimeout = true;
-                                Timeout?.Invoke(this);
-                                Stop();
-                            }
+                        case 86101:
+                        case 86090:
+                            Updated?.Invoke(this);
                             break;
+                        case 86038:
+                            Timeout?.Invoke(this);
+                            return;
+                        case 0:
+                            var cookies = jar.GetCookies(new Uri(BiliApi.Api));
+                            if (cookies["SESSDATA"] == null ||
+                                !long.TryParse(cookies["DedeUserID"]?.Value, out long uid))
+                                throw new InvalidDataException("未收到登录信息");
+                            LoggedIn?.Invoke(this, cookies, uid);
+                            return;
+                        default:
+                            throw new InvalidDataException(state.Text("message", "扫码失败"));
                     }
-                    Updated?.Invoke(this);
                 }
-                catch (WebException ex)
-                {
-                    ConnectionFailed?.Invoke(this, ex);
-                }
-                Thread.Sleep(1000);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                if (token.IsCancellationRequested) return;
+                ConnectionFailed?.Invoke(this, new WebException(ex.Message, ex));
+                Timeout?.Invoke(this);
             }
         }
 
         private Bitmap RenderQrCode(string text)
         {
-            QRCodeGenerator qrGenerator = new QRCodeGenerator();
-            QRCodeData qrCodeData = qrGenerator.CreateQrCode(text, QRCodeGenerator.ECCLevel.Q);
-            QRCode qrCode = new QRCode(qrCodeData);
-            Bitmap qrCodeImage = qrCode.GetGraphic(20, Color.Black, Color.White, false);
-            return qrCodeImage;
+            using (var generator = new QRCodeGenerator())
+            using (var data = generator.CreateQrCode(text, QRCodeGenerator.ECCLevel.Q))
+            using (var qr = new QRCode(data))
+                return qr.GetGraphic(6, Color.Black, Color.White, false);
         }
     }
 }

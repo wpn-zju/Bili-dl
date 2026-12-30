@@ -1,581 +1,233 @@
-﻿using Bili;
-using ConfigUtil;
+﻿using ConfigUtil;
 using FlvMerge;
-using JsonUtil;
 using System;
-using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
-using System.Net;
-using System.Text;
+using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace BiliDownload
 {
-    /// <summary>
-    /// Class <c>DownloadTask</c> models a download task.
-    /// Author: Xuan525
-    /// Date: 24/04/2019
-    /// </summary>
     public class DownloadTask
     {
-        public DownloadInfo Info;
-        public string Title;
-        public string Index;
-        public uint Aid;
-        public uint Num;
-        public uint Cid;
-        public string Part;
-        public uint Qn;
-        public string Description;
-        public List<Segment> Segments;
-        public enum SegmentType { Video, Audio, Mixed };
-        public int Threads;
-        public string Pic;
-        public bool MergeRequired;
-        public bool IsFinished;
-        public int CurrentSegment;
-        public bool IsRunning;
-        public double ProgressPercentage;
-        public Thread ProgressMonitorThread;
-        private Thread startThread;
+        public readonly DownloadInfo Info;
+        public string Title => Info.Title;
+        public string Index => Info.Index;
+        public string Part => Info.Part;
+        public string Description => Info.Description;
+        public string Pic => Info.Pic;
+        public long Aid => Info.VideoId > 0 ? Info.VideoId : Info.Aid;
+        public long Cid => Info.ContentId > 0 ? Info.ContentId : Info.Cid;
+        public uint Qn => Info.Qn;
+        public bool IsRunning { get; private set; }
+        public bool IsFinished { get; private set; }
+        public string Error { get; private set; }
+        public double ProgressPercentage { get; private set; }
+        public Status State { get; private set; }
 
-        public delegate void FinishedHandler(DownloadTask downloadTask, string filepath);
+        public enum Status { Waiting, Analyzing, Downloading, Merging, Extras, Finished, AnalysisFailed }
+        public delegate void FinishedHandler(DownloadTask task, string filepath);
         public event FinishedHandler Finished;
-
-        public enum Status { Analyzing, Downloading, Merging, Finished, AnalysisFailed };
-        public delegate void StatusUpdateDel(DownloadTask downloadTask, double progressPercentage, long bps, Status statues);
+        public delegate void StatusUpdateDel(DownloadTask task, double percent, long bps, Status status);
         public event StatusUpdateDel StatusUpdate;
 
-        const int MAX_PATH = 260;
+        private CancellationTokenSource stop;
+        private Task<string> work;
+        private string TempPrefix => Path.Combine(ConfigManager.GetSettings().TempPath, $"bili-{Aid}-{Cid}-{Qn}-");
 
-        public DownloadTask(DownloadInfo downloadInfo)
+        public DownloadTask(DownloadInfo info) { Info = info; }
+
+        private void Report(Status state, double percent = 0, long bps = 0)
         {
-            Info = downloadInfo;
-            ProgressPercentage = 0;
-            IsRunning = false;
-            IsFinished = false;
-
-            Title = downloadInfo.Title;
-            Index = downloadInfo.Index;
-            Aid = downloadInfo.Aid;
-            Num = downloadInfo.Num;
-            Cid = downloadInfo.Cid;
-            Part = downloadInfo.Part;
-            Qn = downloadInfo.Qn;
-            Description = downloadInfo.Description;
-            Threads = downloadInfo.Threads;
-            Pic = downloadInfo.Pic;
-            MergeRequired = downloadInfo.MergeRequired;
+            State = state;
+            ProgressPercentage = percent;
+            StatusUpdate?.Invoke(this, percent, bps, state);
         }
 
-        private bool Analysis()
+        // Queue transitions and WPF notifications run on the caller's dispatcher.
+        internal async void Start()
         {
-            StatusUpdate?.Invoke(this, ProgressPercentage, 0, Status.Analyzing);
-            Segments = new List<Segment>();
-            Dictionary<string, string> dic = new Dictionary<string, string>
+            if (IsRunning || IsFinished) return;
+            IsRunning = true;
+            Error = null;
+            stop = new CancellationTokenSource();
+            var token = stop.Token;
+            Report(Status.Analyzing);
+            var progress = new Progress<Tuple<Status, double, long>>(p =>
             {
-                { "avid", Aid.ToString() },
-                { "cid", Cid.ToString() },
-                { "qn", Qn.ToString() }
-            };
+                if (IsRunning && !token.IsCancellationRequested) Report(p.Item1, p.Item2, p.Item3);
+            });
+            string path;
             try
             {
-                Json.Value json = BiliApi.RequestJsonResult("https://api.bilibili.com/x/player/playurl", dic, false);
-                if (json["code"] == 0)
-                    if (json["data"]["quality"] == Qn)
-                        foreach (Json.Value v in json["data"]["durl"])
-                        {
-                            Segment segment = new Segment(Aid, v["url"], SegmentType.Mixed, v["size"], Threads);
-                            segment.Finished += Segment_Finished;
-                            Segments.Add(segment);
-                        }
-                    else
-                        return false;
-                else
-                {
-                    json = BiliApi.RequestJsonResult("http://api.bilibili.com/pgc/player/web/playurl", dic, false);
-                    if (json["code"] == 0)
-                        if (json["result"]["quality"] == Qn)
-                            foreach (Json.Value v in json["result"]["durl"])
-                            {
-                                Segment segment = new Segment(Aid, v["url"], SegmentType.Mixed, v["size"], Threads);
-                                segment.Finished += Segment_Finished;
-                                Segments.Add(segment);
-                            }
-                        else
-                            return false;
-                    else
-                        return false;
-                }
-                return true;
-            }
-            catch (WebException)
-            {
-                return false;
-            }
-        }
-
-        
-
-        private void Segment_Finished()
-        {
-            if (CurrentSegment < Segments.Count - 1)
-            {
-                CurrentSegment++;
-                Segments[CurrentSegment].Start();
-            }
-            else
-            {
-                AbortProgressMonitor();
-                ProgressPercentage = 100;
-                StatusUpdate?.Invoke(this, ProgressPercentage, 0, Status.Merging);
-                string directory = Path.Combine(ConfigManager.GetSettings().DownloadPath, FilenameValidation(string.Format("[{0}]{1}", Description, Title)));
-                Directory.CreateDirectory(directory);
-                string filename = FilenameValidation($"{Index}-{Part}");
-                string filepath = Path.Combine(directory, $"{filename}.{Segments[0].Extention}");
-
-                // valid path length
-                if (filepath.Length > MAX_PATH - 1)     // Reserve 1 char for <NULL>
-                {
-                    int truncateCount = filepath.Length - (MAX_PATH - 1);
-                    if(truncateCount > filename.Length - 1)     // Least 1 char for filename
-                    {
-                        // Should never occur
-                        throw new Exception($"无法创建合法文件名，截断失败: {filename} (截断计数: {truncateCount})");
-                    }
-                    filename = filename.Substring(0, filename.Length - truncateCount);
-                    filepath = directory + $"{filename}.{Segments[0].Extention}";
-                }
-
-                int count = Segments.Count;
-                string[] paths = new string[count];
-                for (int i = 0; i < count; i++)
-                    paths[i] = Segments[i].Filepath;
-
-                if (MergeRequired)
-                    FlvUtil.FlvMerge(paths, filepath);
-                else
-                    File.Copy(Segments[0].Filepath, filepath, true);
-
-
-                foreach (string path in paths)
-                {
-                    File.Delete(path);
-                }
+                work = Task.Run(() => Run(token, progress), token);
+                path = await work;
+                if (token.IsCancellationRequested) return;
                 IsFinished = true;
-                IsRunning = false;
-                StatusUpdate?.Invoke(this, 100, 0, Status.Finished);
-
-                DownloadFinishedNotification.SendNotification(this, filepath);
-
-                Finished?.Invoke(this, filepath);
             }
-        }
-
-        private string FilenameValidation(string path)
-        {
-            StringBuilder stringBuilder = new StringBuilder(path);
-            foreach (char c in Path.GetInvalidFileNameChars())
-                stringBuilder.Replace(c.ToString(), string.Empty);
-            return stringBuilder.ToString();
-        }
-
-        /// <summary>
-        /// Start a task.
-        /// </summary>
-        public void Start()
-        {
-            if (IsRunning || IsFinished)
+            catch (Exception ex)
+            {
+                if (token.IsCancellationRequested) return;
+                Error = ex.GetBaseException().Message;
+                Report(Status.AnalysisFailed, ProgressPercentage);
                 return;
-            IsRunning = true;
-
-            CurrentSegment = -1;
-            if (startThread != null)
-                startThread.Abort();
-            startThread = new Thread(delegate ()
+            }
+            finally
             {
-                while (!Analysis())
-                {
-                    for(int i = 5; i > 0; i--)
-                    {
-                        StatusUpdate?.Invoke(this, 0, i, Status.AnalysisFailed);
-                        Thread.Sleep(1000);
-                    }
-                }
-                CurrentSegment = 0;
-                Segments[CurrentSegment].Start();
-                StartProgressMonitor();
-                startThread = null;
-            });
-            startThread.Start();
-        }
-
-        /// <summary>
-        /// Stop a task.
-        /// </summary>
-        public void Stop()
-        {
-            if (startThread != null)
-            {
-                startThread.Abort();
-                startThread = null;
-            } 
-            if (!IsFinished && IsRunning)
-            {
-                if (CurrentSegment != -1)
-                    Segments[CurrentSegment].Abort();
-                AbortProgressMonitor();
                 IsRunning = false;
+                stop.Dispose();
+                stop = null;
+                DownloadManager.Schedule();
             }
+            Report(Status.Finished, 100);
+            Finished?.Invoke(this, path);
+            try
+            {
+                if (Notifications.NotificationManager.Available)
+                    await Task.Run(() => DownloadFinishedNotification.SendNotification(this, path));
+                else DownloadFinishedNotification.SendNotification(this, path);
+            }
+            catch (Exception ex) { Trace.WriteLine(ex.Message); }
         }
 
-        /// <summary>
-        /// Clean up temp files for a task.
-        /// </summary>
-        public void Clean()
+        internal void Reset()
         {
-            if (!IsFinished)
-            {
-                Stop();
-                if (Segments != null)
-                    foreach (Segment segment in Segments)
-                        segment.Clean();
-            }
+            Error = null;
+            Report(Status.Waiting);
         }
 
-        private void StartProgressMonitor()
+        internal Task Stop()
         {
-            AbortProgressMonitor();
-            ProgressMonitorThread = new Thread(delegate ()
-            {
-                ProgressMonitor();
-            });
-            ProgressMonitorThread.Start();
+            stop?.Cancel();
+            return (Task)work ?? Task.CompletedTask;
         }
 
-        private void AbortProgressMonitor()
+        internal static bool IsTempFile(string name)
         {
-            if (ProgressMonitorThread != null)
-            {
-                ProgressMonitorThread.Abort();
-                ProgressMonitorThread = null;
-            }
-                
+            return System.Text.RegularExpressions.Regex.IsMatch(name, @"^bili-\d+-\d+-\d+-\d+-\d+-\d+-\d+(\.\d+-\d+)?$");
         }
 
-        private void ProgressMonitor()
+        internal void Clean()
         {
-            long total = 0;
-            foreach (Segment segment in Segments)
+            string directory = Path.GetDirectoryName(TempPrefix);
+            if (!Directory.Exists(directory)) return;
+            try
             {
-                total += segment.Length;
+                foreach (var file in Directory.GetFiles(directory, Path.GetFileName(TempPrefix) + "*"))
+                    if (IsTempFile(Path.GetFileName(file))) File.Delete(file);
             }
-            long downloadedLast = 0;
-            foreach (Segment segment in Segments)
-            {
-                foreach (Segment.DownloadThread thread in segment.DownloadThreads)
-                {
-                    downloadedLast += thread.Position;
-                }
-            }
-            while (true)
-            {
-                long downloaded = 0;
-                foreach (Segment segment in Segments)
-                {
-                    if (segment.IsFinished)
-                        downloaded += segment.Length;
-                    else
-                        foreach (Segment.DownloadThread thread in segment.DownloadThreads)
-                        {
-                            downloaded += thread.Position;
-                        }
-                }
-                StatusUpdate?.Invoke(this, (double)downloaded / total * 100, downloaded - downloadedLast, Status.Downloading);
-                downloadedLast = downloaded;
-                Thread.Sleep(1000);
-            }
+            catch (Exception ex) { Trace.WriteLine(ex.Message); }
         }
 
-        /// <summary>
-        /// Class <c>Segment</c> models a download task segment.
-        /// Author: Xuan525
-        /// Date: 24/04/2019
-        /// </summary>
-        public class Segment
+        private string Run(CancellationToken token, IProgress<Tuple<Status, double, long>> progress)
         {
-            public uint Aid;
-            public string Url;
-            public SegmentType Type;
-            public long Length;
-            public string Filepath;
-            public int Threads;
-            public List<DownloadThread> DownloadThreads;
-            public int FinishedThreadCount;
-            public bool IsFinished;
-            public string Filename
+            var settings = ConfigManager.GetSettings();
+            string ffmpeg = FindFfmpeg();
+            var playback = Playback.Load(Aid, Cid, Info.EpisodeId, Qn, ffmpeg != null);
+            if (playback.Tracks.Count == 0)
+                throw new InvalidDataException(ffmpeg == null
+                    ? "未找到该清晰度的直链，请安装 FFmpeg 或重新选择"
+                    : "当前分集没有所选清晰度，请检查登录或重新选择");
+            if (playback.Dash && playback.Tracks.Count > 1 && ffmpeg == null)
+                throw new InvalidDataException("请将 ffmpeg.exe 放在程序目录后重试");
+            if (!playback.Dash && !playback.Flv && playback.Tracks.Count > 1)
+                throw new InvalidDataException("暂不支持多段 MP4");
+
+            string directory = Path.Combine(settings.DownloadPath, SafeName($"[{Description}]{Title}", 85));
+            string filename = SafeName($"{Index}-{Part}", Math.Min(90, 219 - directory.Length));
+            Directory.CreateDirectory(directory);
+            Directory.CreateDirectory(settings.TempPath);
+            string extension = playback.Flv ? ".flv" : ".mp4";
+            string stem = Path.Combine(directory, filename);
+            for (int i = 2; File.Exists(stem + extension); i++)
+                stem = Path.Combine(directory, filename + " (" + i + ")");
+
+            long downloaded = 0, previous = 0, total = 0;
+            var clock = Stopwatch.StartNew();
+            var gate = new object();
+            Action<long> received = bytes =>
             {
-                get
+                lock (gate)
                 {
-                    string[] urlcomp = Url.Split('?')[0].Split('/');
-                    return urlcomp[urlcomp.Length - 1];
+                    downloaded += bytes;
+                    long ms = clock.ElapsedMilliseconds;
+                    if (ms < 500) return;
+                    progress.Report(Tuple.Create(Status.Downloading, downloaded * 100.0 / total,
+                        Math.Max(0, (downloaded - previous) * 1000 / ms)));
+                    previous = downloaded;
+                    clock.Restart();
                 }
+            };
+            var transfers = playback.Tracks.Select((track, i) => new MediaTransfer(
+                track, TempPrefix + i, Info.Threads, settings.RetryInterval, token, received)).ToArray();
+            total = transfers.Sum(t => t.Probe());
+            progress.Report(Tuple.Create(Status.Downloading, 0.0, 0L));
+            string[] files = transfers.Select(t => t.Download()).ToArray();
+            token.ThrowIfCancellationRequested();
+            progress.Report(Tuple.Create(Status.Merging, 100.0, 0L));
+            string output = stem + extension;
+            string staging = Path.Combine(directory, Guid.NewGuid().ToString("N") + extension);
+            try
+            {
+                if (files.Length == 1) File.Copy(files[0], staging);
+                else if (playback.Flv) FlvUtil.FlvMerge(files, staging);
+                else Mux(ffmpeg, files[0], files[1], staging, token);
+                if (new FileInfo(staging).Length == 0) throw new IOException("生成的视频为空");
+                token.ThrowIfCancellationRequested();
+                progress.Report(Tuple.Create(Status.Extras, 100.0, 0L));
+                Sidecars.Save(this, stem, token);
+                token.ThrowIfCancellationRequested();
+                File.Move(staging, output);
             }
-            public string Extention
+            finally
             {
-                get
-                {
-                    string[] namecomp = Filename.Split('.');
-                    return namecomp[namecomp.Length - 1];
-                }
+                if (File.Exists(staging)) File.Delete(staging);
             }
+            Clean();
+            return output;
+        }
 
-            public delegate void FinishedDel();
-            public event FinishedDel Finished;
+        internal static string SafeName(string name, int limit)
+        {
+            if (limit < 1) throw new PathTooLongException("请选择更短的下载目录");
+            var invalid = Path.GetInvalidFileNameChars();
+            string result = new string(name.Where(c => !invalid.Contains(c)).Take(limit).ToArray())
+                .Trim().TrimEnd('.', ' ');
+            return result.Length == 0 ? "_" : result;
+        }
 
-            public Segment(uint aid, string url, SegmentType segmentType, long contentLength, int threads)
+        internal static string FindFfmpeg()
+        {
+            string local = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ffmpeg.exe");
+            if (File.Exists(local)) return local;
+            foreach (var entry in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
             {
-                Aid = aid;
-                FinishedThreadCount = 0;
-                IsFinished = false;
-                Url = url;
-                Type = segmentType;
-                Length = contentLength;
-                string directory = ConfigManager.GetSettings().TempPath + "\\";
-                Directory.CreateDirectory(directory);
-                Filepath = string.Format("{0}{1}", directory, Url.Substring(Url.LastIndexOf('/') + 1, Url.IndexOf('?') - Url.LastIndexOf('/') - 1));
-                Threads = threads;
-                DownloadThreads = new List<DownloadThread>();
-                for (int i = 0; i < threads; i++)
-                {
-                    DownloadThread downloadThread;
-                    if (i != threads - 1)
-                        downloadThread = new DownloadThread(Aid, Filepath + "_" + (i + 1), Url, i * (Length / threads), (i + 1) * (Length / threads) - 1, Threads);
-                    else
-                        downloadThread = new DownloadThread(Aid, Filepath + "_" + threads, Url, (threads - 1) * (Length / threads), Length - 1, Threads);
-                    downloadThread.Finished += DownloadThread_Finished;
-                    DownloadThreads.Add(downloadThread);
-                }
+                string dir = entry.Trim().Trim('"');
+                if (!Path.IsPathRooted(dir)) continue;
+                string path = Path.Combine(dir, "ffmpeg.exe");
+                if (File.Exists(path)) return path;
             }
+            return null;
+        }
 
-            /// <summary>
-            /// Start the download.
-            /// </summary>
-            public void Start()
+        internal static void Mux(string ffmpeg, string video, string audio, string output, CancellationToken token)
+        {
+            var start = new ProcessStartInfo(ffmpeg,
+                $"-nostdin -n -loglevel error -i \"{video}\" -i \"{audio}\" -map 0:v:0 -map 1:a:0 -c copy \"{output}\"")
             {
-                if (File.Exists(Filepath))
-                {
-                    bool flag = true;
-                    foreach (DownloadThread thread in DownloadThreads)
-                    {
-                        if (File.Exists(thread.Filepath))
-                        {
-                            flag = false;
-                            break;
-                        }
-                    }
-                    if (flag)
-                    {
-                        IsFinished = true;
-                        Finished();
-                        return;
-                    }
-                }
-
-                FinishedThreadCount = 0;
-                foreach (DownloadThread downloadThread in DownloadThreads)
-                {
-                    downloadThread.Start();
-                }
-            }
-
-            /// <summary>
-            /// Abort the download.
-            /// </summary>
-            public void Abort()
+                UseShellExecute = false, CreateNoWindow = true
+            };
+            using (var process = Process.Start(start))
             {
-                foreach (DownloadThread downloadThread in DownloadThreads)
+                while (!process.WaitForExit(250))
                 {
-                    downloadThread.Abort();
+                    if (!token.IsCancellationRequested) continue;
+                    process.Kill();
+                    process.WaitForExit();
+                    token.ThrowIfCancellationRequested();
                 }
-            }
-
-            /// <summary>
-            /// Clean up the temp files of the segment.
-            /// </summary>
-            public void Clean()
-            {
-                if (IsFinished)
-                    File.Delete(Filepath);
-                else
-                {
-                    Abort();
-                    foreach (DownloadThread downloadThread in DownloadThreads)
-                        downloadThread.Clean();
-                }
-            }
-
-            private void DownloadThread_Finished()
-            {
-                FinishedThreadCount++;
-                if (FinishedThreadCount == DownloadThreads.Count)
-                {
-                    bool flag = true;
-                    foreach (DownloadThread downloadThread in DownloadThreads)
-                    {
-                        if (!downloadThread.IsFinished)
-                            flag = false;
-                        break;
-                    }
-                    if (flag)
-                    {
-                        using (FileStream fileStream = new FileStream(Filepath, FileMode.Create))
-                        {
-                            foreach (DownloadThread downloadThread in DownloadThreads)
-                            {
-                                using (FileStream fileStreamFrom = new FileStream(downloadThread.Filepath, FileMode.Open))
-                                {
-                                    fileStreamFrom.CopyTo(fileStream);
-                                    fileStreamFrom.Flush();
-                                }
-                                File.Delete(downloadThread.Filepath);
-                            }
-                        }
-                        IsFinished = true;
-                        Finished();
-                    }
-                }
-            }
-
-            /// <summary>
-            /// Class <c>DownloadThread</c> models a thread of a download task segment.
-            /// Author: Xuan525
-            /// Date: 24/04/2019
-            /// </summary>
-            public class DownloadThread
-            {
-                public uint Aid;
-                public string Filepath;
-                public string Url;
-                public long From;
-                public long To;
-                public long Length;
-                public long Position;
-                public bool IsFinished;
-                public Thread downloadThread;
-                public int ConnectionLimit;
-                private FileStream fileStream;
-
-                public delegate void FinishedDel();
-                public event FinishedDel Finished;
-
-                public DownloadThread(uint aid, string filepath, string url, long from, long to, int connectionLimit)
-                {
-                    Aid = aid;
-                    Filepath = filepath;
-                    Url = url;
-                    From = from;
-                    To = to;
-                    Length = To - From + 1;
-                    Position = 0;
-                    IsFinished = false;
-                    ConnectionLimit = connectionLimit;
-                }
-
-                /// <summary>
-                /// Start the thread.
-                /// </summary>
-                public void Start()
-                {
-                    Abort();
-                    downloadThread = new Thread(delegate ()
-                    {
-                        Download();
-                    });
-                    downloadThread.Start();
-                }
-
-                /// <summary>
-                /// Abort the thread.
-                /// </summary>
-                public void Abort()
-                {
-                    if (downloadThread != null)
-                    {
-                        downloadThread.Abort();
-                        downloadThread = null;
-                    }
-                    if (fileStream != null)
-                    {
-                        fileStream.Close();
-                        fileStream = null;
-                    }
-                }
-
-                /// <summary>
-                /// Clean up the temp file of the thread.
-                /// </summary>
-                public void Clean()
-                {
-                    if (!IsFinished)
-                    {
-                        Abort();
-                        File.Delete(Filepath);
-                    }
-                }
-
-                private void Download()
-                {
-                    fileStream = new FileStream(Filepath, FileMode.Append);
-                    Position = fileStream.Position;
-                    while (Position != Length)
-                    {
-                        HttpWebRequest request = (HttpWebRequest)WebRequest.Create(Url);
-                        request.ServicePoint.ConnectionLimit = ConnectionLimit;
-                        request.Method = "GET";
-                        if (BiliApi.Cookies != null)
-                        {
-                            request.CookieContainer = new CookieContainer();
-                            request.CookieContainer.Add(BiliApi.Cookies);
-                        }
-                        request.Referer = string.Format("https://www.bilibili.com/video/av{0}", Aid);
-                        request.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/72.0.3626.119 Safari/537.36";
-                        request.Accept = "*/*";
-                        request.Headers.Add("Accept-Encoding", "gzip, deflate");
-
-                        request.AddRange(From + Position, To);
-
-                        try
-                        {
-                            HttpWebResponse response = (HttpWebResponse)request.GetResponse();
-                            Stream dataStream = response.GetResponseStream();
-
-                            long copied = 0;
-                            byte[] buffer = new byte[1024 * 1024 * 10];
-                            while (copied != response.ContentLength)
-                            {
-                                int size = dataStream.Read(buffer, 0, (int)buffer.Length);
-                                fileStream.Write(buffer, 0, size);
-                                copied += size;
-                                Position += size;
-                                //Console.WriteLine("{0} / {1} ({2}-{3})", Position, Length, From, To);
-                            }
-                            response.Close();
-                            dataStream.Close();
-                        }
-                        catch (WebException)
-                        {
-                            Thread.Sleep(Bili_dl.SettingPanel.settings.RetryInterval);
-                        }
-                        catch (IOException)
-                        {
-
-                        }
-                    }
-                    fileStream.Close();
-                    IsFinished = true;
-                    Finished();
-                }
+                if (process.ExitCode != 0) throw new IOException("FFmpeg 合并失败，请检查磁盘空间和音视频格式");
             }
         }
     }

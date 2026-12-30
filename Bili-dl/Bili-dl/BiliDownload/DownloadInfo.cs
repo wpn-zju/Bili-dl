@@ -22,19 +22,27 @@ namespace BiliDownload
         public string Pic;
         public bool MergeRequired;
 
+        // Keep the original fields for existing serialized queues.
+        [System.Runtime.Serialization.OptionalField] public long VideoId;
+        [System.Runtime.Serialization.OptionalField] public long ContentId;
+        [System.Runtime.Serialization.OptionalField] public long EpisodeId;
+        [System.Runtime.Serialization.OptionalField] public bool SkipComments;
+        [System.Runtime.Serialization.OptionalField] public bool SkipSubtitles;
+
         public DownloadInfo(VideoInfo.Page.Quality quality, int threads)
         {
-            Title = quality.Title;
-            Index = quality.Index;
-            Aid = quality.Aid;
-            Num = quality.Num;
-            Cid = quality.Cid;
-            Part = quality.Part;
+            var page = quality.Page;
+            Title = page.Title;
+            Index = page.Index;
+            VideoId = page.Aid;
+            ContentId = page.Cid;
+            EpisodeId = page.EpisodeId;
+            Num = page.Num;
+            Part = page.Part;
             Qn = quality.Qn;
             Description = quality.Description;
             Threads = threads;
-            Pic = quality.Pic;
-            MergeRequired = quality.MergeRequired;
+            Pic = page.Pic;
         }
     }
 }

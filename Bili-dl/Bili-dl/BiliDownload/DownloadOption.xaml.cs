@@ -1,11 +1,11 @@
 ﻿using ConfigUtil;
 using System;
 using System.Collections.Generic;
-using System.Text.RegularExpressions;
-using System.Threading;
+using Bili;
+using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Documents;
 using System.Windows.Input;
 
 namespace BiliDownload
@@ -17,147 +17,103 @@ namespace BiliDownload
     /// </summary>
     public partial class DownloadOption : UserControl
     {
-        /// <summary>
-        /// TaskCreated delegate.
-        /// </summary>
-        /// <param name="downloadTask">DownloadTask</param>
-        public delegate void TaskCreatedDel(DownloadTask downloadTask);
-        /// <summary>
-        /// Occurs when a DownloadTask has been generated.
-        /// </summary>
-        public event TaskCreatedDel TaskCreated;
+        public event Action<List<DownloadTask>> TasksCreated;
 
-        private Thread showQualitiesThread;
+        private int selection;
 
         public DownloadOption()
         {
             InitializeComponent();
         }
 
-        /// <summary>
-        /// Show parts/episodes of a video/season.
-        /// </summary>
-        /// <param name="title">Title of the video/season</param>
-        /// <param name="id">Aid/Season-id of the video/season</param>
-        /// <param name="isSeason">IsSeason</param>
-        public async void ShowParts(string title, uint id, bool isSeason)
+        public void ShowParts(string title, long id, bool isSeason)
         {
-            SetTitle(title);
-            PageList.Items.Clear();
-            QualityList.Items.Clear();
+            if (VideoLink.TryParse((isSeason ? "ss" : "av") + id, out var link)) ShowLink(link);
+        }
+
+        public void ShowPartsBv(string title, string bvid)
+        {
+            if (VideoLink.TryParse(bvid, out var link)) ShowLink(link);
+        }
+
+        public async void ShowLink(VideoLink link)
+        {
+            TitleBox.Text = "正在读取视频信息…";
             PartsLoadingPrompt.Visibility = Visibility.Visible;
-            VideoInfo videoInfo = await VideoInfo.GetInfoAsync(id, isSeason);
-            if (videoInfo != null)
+            try
             {
-                SetTitle(videoInfo.Title);
-                foreach (VideoInfo.Page page in videoInfo.pages)
+                var video = await VideoInfo.LoadAsync(link);
+                TitleBox.Text = video.Title;
+                foreach (var page in video.pages)
+                    PageList.Items.Add(Item(page.Index + " - " + page.Part, page));
+                AllParts.IsEnabled = video.pages.Count > 1;
+                int index = link.Parameter == "ep_id"
+                    ? video.pages.FindIndex(x => x.EpisodeId.ToString() == link.Value)
+                    : Math.Max(link.Page - 1, 0);
+                if (index >= 0 && index < video.pages.Count)
                 {
-                    TextBlock textBlock = new TextBlock();
-                    textBlock.TextTrimming = TextTrimming.WordEllipsis;
-                    textBlock.Text = string.Format("{0}-{1}", page.Index, page.Part);
-
-                    ListBoxItem listBoxItem = new ListBoxItem();
-                    listBoxItem.Tag = page;
-                    listBoxItem.Content = textBlock;
-                    PageList.Items.Add(listBoxItem);
+                    PageList.SelectedIndex = index;
+                    PageList.ScrollIntoView(PageList.SelectedItem);
                 }
+                else TitleBox.Text = "未找到指定分集，请从列表选择";
             }
-            PartsLoadingPrompt.Visibility = Visibility.Hidden;
+            catch (Exception ex) { TitleBox.Text = ex.Message; TitleBox.ToolTip = ex.Message; }
+            finally { PartsLoadingPrompt.Visibility = Visibility.Hidden; }
         }
 
-        /// <summary>
-        /// Show parts/episodes of a video/season.
-        /// </summary>
-        /// <param name="title">Title of the video/season</param>
-        /// <param name="bvid">Bvid of the video/season</param>
-        public async void ShowPartsBv(string title, string bvid)
+        private static ListBoxItem Item(string label, object value)
         {
-            SetTitle(title);
-            PageList.Items.Clear();
-            QualityList.Items.Clear();
-            PartsLoadingPrompt.Visibility = Visibility.Visible;
-            VideoInfo videoInfo = await VideoInfo.GetInfoBvAsync(bvid);
-            if (videoInfo != null)
+            return new ListBoxItem
             {
-                SetTitle(videoInfo.Title);
-                foreach (VideoInfo.Page page in videoInfo.pages)
-                {
-                    TextBlock textBlock = new TextBlock();
-                    textBlock.TextTrimming = TextTrimming.WordEllipsis;
-                    textBlock.Text = string.Format("{0}-{1}", page.Index, page.Part);
-
-                    ListBoxItem listBoxItem = new ListBoxItem();
-                    listBoxItem.Tag = page;
-                    listBoxItem.Content = textBlock;
-                    PageList.Items.Add(listBoxItem);
-                }
-            }
-            PartsLoadingPrompt.Visibility = Visibility.Hidden;
+                Tag = value, ToolTip = label, IsEnabled = value != null,
+                Content = new TextBlock { Text = label, TextWrapping = value == null ? TextWrapping.Wrap : TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis }
+            };
         }
 
-        private void SetTitle(string title)
+        private async void PageList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            TitleBox.Inlines.Clear();
-            MatchCollection mc = Regex.Matches(title, "(\\<em.*?\\>(?<Word>.*?)\\</em\\>|.)");
-            foreach (Match m in mc)
-            {
-                Inline inline = new Run(m.Value);
-                if (m.Value.StartsWith("<"))
-                {
-                    inline = new Run(m.Groups["Word"].Value);
-                }
-                else
-                {
-                    inline = new Run(m.Value);
-                }
-                TitleBox.Inlines.Add(inline);
-            }
-        }
-
-        private void PageListItem_Selected(object sender, RoutedEventArgs e)
-        {
+            if (!(PageList.SelectedItem is ListBoxItem item)) return;
+            int current = ++selection;
             QualitiesLoadingPrompt.Visibility = Visibility.Visible;
             QualityList.Items.Clear();
-            VideoInfo.Page page = (VideoInfo.Page)((ListBoxItem)sender).Tag;
-            if (page != null)
+            var page = (VideoInfo.Page)item.Tag;
+            try
             {
-                if (showQualitiesThread != null)
-                    showQualitiesThread.Abort();
-                showQualitiesThread = new Thread(delegate ()
-                {
-                    ShowQualies(page);
-                });
-                showQualitiesThread.Start();
+                var qualities = await Task.Run(page.GetQualities);
+                if (current != selection) return;
+                foreach (var quality in qualities)
+                    QualityList.Items.Add(Item(quality.Description, quality));
             }
-        }
-
-        private void ShowQualies(VideoInfo.Page page)
-        {
-            List<VideoInfo.Page.Quality> qualities = page.GetQualities();
-            if (qualities != null)
-                Dispatcher.Invoke(new Action(() =>
-                {
-                    foreach (VideoInfo.Page.Quality quality in qualities)
-                    {
-                        TextBlock textBlock = new TextBlock();
-                        textBlock.TextTrimming = TextTrimming.WordEllipsis;
-                        textBlock.Text = quality.Description;
-
-                        ListBoxItem listBoxItem = new ListBoxItem();
-                        listBoxItem.Tag = quality;
-                        listBoxItem.Content = textBlock;
-                        listBoxItem.IsEnabled = quality.IsAvaliable;
-                        QualityList.Items.Add(listBoxItem);
-                    }
-                    QualitiesLoadingPrompt.Visibility = Visibility.Hidden;
-                }));
-
+            catch (Exception ex)
+            {
+                if (current == selection) QualityList.Items.Add(Item(ex.Message, null));
+            }
+            finally
+            {
+                if (current == selection) QualitiesLoadingPrompt.Visibility = Visibility.Hidden;
+            }
         }
 
         private void QualityListItem_Selected(object sender, RoutedEventArgs e)
         {
-            DownloadTask downloadTask = new DownloadTask(new DownloadInfo(((VideoInfo.Page.Quality)((ListBoxItem)sender).Tag), ConfigManager.GetSettings().DownloadThreads));
-            TaskCreated?.Invoke(downloadTask);
+            var quality = (VideoInfo.Page.Quality)((ListBoxItem)sender).Tag;
+            if (quality == null) return;
+            var pages = AllParts.IsChecked == true
+                ? PageList.Items.Cast<ListBoxItem>().Select(x => (VideoInfo.Page)x.Tag)
+                : new[] { quality.Page };
+            var tasks = new List<DownloadTask>();
+            foreach (var page in pages)
+            {
+                var choice = new VideoInfo.Page.Quality { Page = page, Qn = quality.Qn, Description = quality.Description };
+                var info = new DownloadInfo(choice, ConfigManager.GetSettings().DownloadThreads)
+                {
+                    SkipComments = Comments.IsChecked != true,
+                    SkipSubtitles = Subtitles.IsChecked != true
+                };
+                tasks.Add(new DownloadTask(info));
+            }
+            TasksCreated?.Invoke(tasks);
+            QualityList.SelectedIndex = -1;
         }
 
         private void DownloadPanel_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

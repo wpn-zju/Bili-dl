@@ -12,62 +12,27 @@ namespace BiliLogin
     /// </summary>
     class UserInfo
     {
-        public uint CurrentLevel;
-        public int CurrentMin;
-        public int CurrentExp;
-        public int NextExp;
-        public int BCoins;
-        public double Coins;
+        public long CurrentLevel;
         public string Face;
-        public string NameplateCurrent;
-        public string PendantCurrent;
         public string Uname;
-        public string UserStatus;
-        public uint VipType;
-        public uint VipStatus;
-        public int OfficialVerify;
-        public uint PointBalance;
+        public long VipStatus;
 
-        public UserInfo(Json.Value json)
-        {
-            Face = json["data"]["face"];
-            Uname = json["data"]["uname"];
-            VipType = json["data"]["vipType"];
-            VipStatus = json["data"]["vipStatus"];
-        }
-
-        public static UserInfo GetUserInfo(CookieCollection cookies)
+        public static async Task<UserInfo> GetUserInfoAsync()
         {
             try
             {
-                Json.Value json = BiliApi.RequestJsonResult("http://api.bilibili.com/nav", null, false);
-                if (json["code"] == 0)
-                    return new UserInfo(json);
-                else
-                    return null;
+                var json = await BiliApi.RequestJsonResultAsync(BiliApi.Api + "/x/web-interface/nav");
+                if (json.Int("code", -1) != 0) return null;
+                var data = json.Field("data");
+                return new UserInfo
+                {
+                    Face = BiliApi.Https(data.Text("face")),
+                    Uname = data.Text("uname"),
+                    CurrentLevel = data.Field("level_info").Int("current_level"),
+                    VipStatus = data.Int("vipStatus", data.Field("vip").Int("status"))
+                };
             }
-            catch (WebException)
-            {
-                return null;
-            }
-
-        }
-
-        public async static Task<UserInfo> GetUserInfoAsync(CookieCollection cookies)
-        {
-            try
-            {
-                Json.Value json = await BiliApi.RequestJsonResultAsync("http://api.bilibili.com/nav", null, false);
-                if (json["code"] == 0)
-                    return new UserInfo(json);
-                else
-                    return null;
-            }
-            catch (WebException)
-            {
-                return null;
-            }
-
+            catch (WebException) { return null; }
         }
     }
 }

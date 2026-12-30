@@ -56,14 +56,13 @@ namespace Bili_dl
             BiliApi.Cookies = ConfigUtil.ConfigManager.GetCookieCollection();
 
             List<DownloadInfo> infos = ConfigUtil.ConfigManager.GetDownloadInfos();
-            foreach (DownloadInfo info in infos)
-                DownloadManager.Append(new DownloadTask(info));
+            DownloadManager.AppendAll(infos.ConvertAll(info => new DownloadTask(info)));
 
             SearchBox.SetHistory(ConfigUtil.ConfigManager.GetSearchHistory());
 
             if (BiliApi.Cookies != null)
             {
-                UserInfo userInfo = await UserInfo.GetUserInfoAsync(BiliApi.Cookies);
+                UserInfo userInfo = await UserInfo.GetUserInfoAsync();
                 if (userInfo != null)
                 {
                     ShowUserInfo(userInfo);
@@ -143,7 +142,7 @@ namespace Bili_dl
             LoginBtn.Content = "登录";
         }
 
-        private void MoblieLoginWindow_LoggedIn(MoblieLoginWindow sender, System.Net.CookieCollection cookies, uint uid)
+        private void MoblieLoginWindow_LoggedIn(MoblieLoginWindow sender, System.Net.CookieCollection cookies, long uid)
         {
             Dispatcher.Invoke(new Action(async () =>
             {
@@ -153,12 +152,17 @@ namespace Bili_dl
                 BiliApi.Cookies = cookies;
                 ConfigUtil.ConfigManager.SetCookieCollection(cookies);
 
-                UserInfo userInfo = await UserInfo.GetUserInfoAsync(BiliApi.Cookies);
+                UserInfo userInfo = await UserInfo.GetUserInfoAsync();
 
                 if (userInfo != null)
                 {
                     ShowUserInfo(userInfo);
                     LoginBtn.Content = "登出";
+                }
+                else
+                {
+                    LoginBtn.Content = "登出";
+                    UserInfoBox.Text = "账号信息读取失败，请重新登录";
                 }
                 sender.Close();
 
@@ -176,7 +180,8 @@ namespace Bili_dl
                 stringBuilder.Append(" [大会员]");
             UserInfoBox.Text = stringBuilder.ToString();
 
-            UserFaceImage.Source = new BitmapImage(new Uri(userInfo.Face));
+            if (Uri.TryCreate(userInfo.Face, UriKind.Absolute, out Uri face))
+                UserFaceImage.Source = new BitmapImage(face);
         }
 
         #endregion
@@ -187,23 +192,16 @@ namespace Bili_dl
         {
             PopupGrid.Children.Clear();
             DownloadOption downloadOption = new DownloadOption();
-            downloadOption.TaskCreated += DownloadOption_TaskCreated;
+            downloadOption.TasksCreated += DownloadOption_TasksCreated;
             PopupGrid.Children.Add(downloadOption);
             return downloadOption;
         }
 
-        private void DownloadOption_TaskCreated(DownloadTask downloadTask)
+        private void DownloadOption_TasksCreated(List<DownloadTask> tasks)
         {
-            if (DownloadManager.Append(downloadTask))
-            {
-                Prompt.Text = "已添加到下载队列";
-                ((System.Windows.Media.Animation.Storyboard)Resources["ShowPrompt"]).Begin();
-            }
-            else
-            {
-                Prompt.Text = "已存在于下载队列";
-                ((System.Windows.Media.Animation.Storyboard)Resources["ShowPrompt"]).Begin();
-            }
+            int added = DownloadManager.AppendAll(tasks);
+            Prompt.Text = added == 0 ? "已存在于下载队列" : $"已添加 {added} 个下载任务";
+            ((System.Windows.Media.Animation.Storyboard)Resources["ShowPrompt"]).Begin();
         }
 
         private void SearchBox_VideoSelected(string title, object id, string type)
@@ -211,8 +209,11 @@ namespace Bili_dl
             DownloadOption downloadOption = ShowDownloadOption();
             switch (type)
             {
+                case "link":
+                    downloadOption.ShowLink((VideoLink)id);
+                    break;
                 case "aid":
-                    downloadOption.ShowParts(title, (uint)(long)id, false);
+                    downloadOption.ShowParts(title, (long)id, false);
                     break;
                 case "bvid":
                     downloadOption.ShowPartsBv(title, (string)id);
@@ -224,7 +225,7 @@ namespace Bili_dl
         private void SearchBox_SeasonSelected(string title, object id, string type)
         {
             DownloadOption downloadOption = ShowDownloadOption();
-            downloadOption.ShowParts(title, (uint)(long)id, true);
+            downloadOption.ShowParts(title, (long)id, true);
         }
 
         #endregion
@@ -256,37 +257,27 @@ namespace Bili_dl
             DownloadFinishedNotification.DisposeNotifyIcon();
             NotificationManager.Close();
             UpdateUtil.StopCheckVersion();
-            DownloadManager.StopAll();
+            var stopping = DownloadManager.StopAll();
             SettingPanel.Settings settings = ConfigUtil.ConfigManager.GetSettings();
             if (settings.MovedTempPath != null && settings.MovedTempPath != settings.TempPath)
             {
-                CopyDirectory(settings.TempPath, settings.MovedTempPath);
+                try { stopping.GetAwaiter().GetResult(); }
+                catch (Exception ex) { System.Diagnostics.Trace.WriteLine(ex.Message); }
+                if (System.IO.Directory.Exists(settings.TempPath)) MoveDownloadParts(settings.TempPath, settings.MovedTempPath);
                 settings.TempPath = settings.MovedTempPath;
                 settings.MovedTempPath = null;
                 ConfigUtil.ConfigManager.SetSettings(settings);
             }
         }
 
-        public static void CopyDirectory(string sourcePath, string destinationPath)
+        internal static void MoveDownloadParts(string sourcePath, string destinationPath)
         {
-            System.IO.DirectoryInfo info = new System.IO.DirectoryInfo(sourcePath);
             System.IO.Directory.CreateDirectory(destinationPath);
-            foreach (System.IO.FileSystemInfo fsi in info.GetFileSystemInfos())
+            foreach (var file in new System.IO.DirectoryInfo(sourcePath).GetFiles("bili-*-*-*-*"))
             {
-                string destName = System.IO.Path.Combine(destinationPath, fsi.Name);
-
-                if (fsi is System.IO.FileInfo)
-                {
-                    System.IO.File.Copy(fsi.FullName, destName, true);
-                    System.IO.File.Delete(fsi.FullName);
-                }
-                else
-                {
-                    System.IO.Directory.CreateDirectory(destName);
-                    CopyDirectory(fsi.FullName, destName);
-                }
+                string target = System.IO.Path.Combine(destinationPath, file.Name);
+                if (DownloadTask.IsTempFile(file.Name) && !System.IO.File.Exists(target)) file.MoveTo(target);
             }
-            System.IO.Directory.Delete(sourcePath);
         }
 
         #endregion
@@ -335,7 +326,7 @@ namespace Bili_dl
         private void FavList_VideoSelected(string title, long id)
         {
             DownloadOption downloadOption = ShowDownloadOption();
-            downloadOption.ShowParts(title, (uint)id, false);
+            downloadOption.ShowParts(title, id, false);
         }
 
         #endregion

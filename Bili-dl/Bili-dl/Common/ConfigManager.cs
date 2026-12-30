@@ -48,7 +48,12 @@ namespace ConfigUtil
         /// </summary>
         public static void Init()
         {
-            configPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Bili-dl", "Config.dat");
+            Init(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Bili-dl", "Config.dat"));
+        }
+
+        internal static void Init(string path)
+        {
+            configPath = path;
             if (File.Exists(configPath))
             {
                 config = Deserialize();
@@ -90,13 +95,13 @@ namespace ConfigUtil
             return config.CookieCollection;
         }
 
-        public static void AppendDownloadInfo(DownloadInfo downloadInfo)
+        public static void AppendDownloadInfos(IEnumerable<DownloadInfo> infos)
         {
-            if (!config.DownloadInfos.Contains(downloadInfo))
-            {
-                config.DownloadInfos.Add(downloadInfo);
-                Serialize();
-            }
+            int count = config.DownloadInfos.Count;
+            var existing = new HashSet<DownloadInfo>(config.DownloadInfos);
+            foreach (var info in infos)
+                if (existing.Add(info)) config.DownloadInfos.Add(info);
+            if (count != config.DownloadInfos.Count) Serialize();
         }
 
         public static void RemoveDownloadInfo(DownloadInfo downloadInfo)
@@ -141,19 +146,17 @@ namespace ConfigUtil
             if (!Directory.Exists(folderPath))
                 Directory.CreateDirectory(folderPath);
 
-            FileStream fileStream = new FileStream(configPath, FileMode.Create);
-            BinaryFormatter formatter = new BinaryFormatter();
+            string staging = configPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                formatter.Serialize(fileStream, config);
-            }
-            catch (SerializationException)
-            {
-                //Console.WriteLine("Failed to serialize. Reason: " + e.Message);
+                using (var stream = new FileStream(staging, FileMode.CreateNew, FileAccess.Write))
+                    new BinaryFormatter().Serialize(stream, config);
+                if (File.Exists(configPath)) File.Replace(staging, configPath, null);
+                else File.Move(staging, configPath);
             }
             finally
             {
-                fileStream.Close();
+                if (File.Exists(staging)) File.Delete(staging);
             }
         }
 
